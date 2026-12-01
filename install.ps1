@@ -22,6 +22,11 @@
   with model, 5-hour usage and context). Replaces any status line already configured
   in ~/.claude/settings.json; the old one is kept in the backup and printed.
 
+.PARAMETER Codex
+  Also configure Codex's built-in status line in $CODEX_HOME/config.toml (or
+  ~/.codex/config.toml). Shows folder, branch, model/reasoning, context used and
+  usage limits with theme colors. Requires Codex on PATH, not oh-my-posh.
+
 .PARAMETER Font
   Font face to set as the Windows Terminal default, e.g. 'JetBrainsMono Nerd Font'.
   Left alone when omitted.
@@ -32,30 +37,37 @@
 .PARAMETER ProfilePath
 .PARAMETER SettingsPath
 .PARAMETER ClaudeSettingsPath
+.PARAMETER CodexConfigPath
   For trying the installer against copies. When -ProfilePath is given, steps 1 and 2
-  and -Tools are skipped, so nothing outside the named files changes.
+  and -Tools are skipped. With -Codex, also supply -CodexConfigPath.
 
 .EXAMPLE
   ./install.ps1 -WhatIf      # show what would change
   ./install.ps1 -Tools       # install everything
   ./install.ps1 -ClaudeCode  # add the Claude Code status line
+  ./install.ps1 -Codex       # configure the Codex status line
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [switch]$Tools,
     [switch]$SkipTerminal,
     [Alias('Claude')][switch]$ClaudeCode,
+    [switch]$Codex,
     [string]$Font,
     [ValidateRange(0, 1)][double]$WashOpacity = 0.4,
     [string]$ProfilePath = $PROFILE,
     [string[]]$SettingsPath,
-    [string]$ClaudeSettingsPath = (Join-Path $HOME '.claude/settings.json')
+    [string]$ClaudeSettingsPath = (Join-Path $HOME '.claude/settings.json'),
+    [string]$CodexConfigPath = (Join-Path $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }) 'config.toml')
 )
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $live = -not $PSBoundParameters.ContainsKey('ProfilePath')
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+if ($Codex -and -not $live -and -not $PSBoundParameters.ContainsKey('CodexConfigPath')) {
+    throw 'With -ProfilePath and -Codex, also supply -CodexConfigPath to avoid editing your live Codex config.'
+}
 
 function Backup-File([string]$Path) {
     $backup = "$Path.inkwell-$stamp.bak"
@@ -256,6 +268,36 @@ if ($ClaudeCode) {
             Set-Content -LiteralPath $ClaudeSettingsPath -Value ($settings | ConvertTo-Json -Depth 32)
             Write-Host "  wrote   $command"
             if ($previous) { Write-Host "          replaced: $previous" }
+        }
+    }
+}
+
+# --- 7. Codex status line (opt-in) -----------------------------------------------
+if ($Codex) {
+    $CodexConfigPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CodexConfigPath)
+    Write-Host "Codex    $CodexConfigPath"
+    if ($PSCmdlet.ShouldProcess($CodexConfigPath, 'set the built-in status line: folder, branch, model/reasoning, context used, 5-hour and weekly limits; enable theme colors')) {
+        $command = Get-Command codex -CommandType Application -ErrorAction Ignore | Select-Object -First 1
+        if (-not $command) {
+            Write-Warning 'Codex is not on PATH; install Codex, then re-run ./install.ps1 -Codex.'
+        } else {
+            . (Join-Path $root 'codex/status-line.ps1')
+            $exists = Test-Path -LiteralPath $CodexConfigPath
+            $before = if ($exists) { [IO.File]::ReadAllText($CodexConfigPath) } else { '' }
+            $after = Get-CodexStatusLineConfig -Content $before -Executable $command.Source
+            if ($after -ceq $before) {
+                Write-Host '  ok      status line already set'
+            } else {
+                # Do not overwrite a change made while Codex was preparing the edit.
+                if ((Test-Path -LiteralPath $CodexConfigPath) -ne $exists -or
+                    ($exists -and [IO.File]::ReadAllText($CodexConfigPath) -cne $before)) {
+                    throw 'Codex config changed during installation; re-run to use the latest contents.'
+                }
+                if ($exists) { Backup-File $CodexConfigPath }
+                else { New-Item -ItemType Directory -Force (Split-Path $CodexConfigPath) | Out-Null }
+                [IO.File]::WriteAllText($CodexConfigPath, $after)
+                Write-Host '  wrote   built-in status line with theme colors'
+            }
         }
     }
 }

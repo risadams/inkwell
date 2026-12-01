@@ -12,6 +12,7 @@ One shell setup for PowerShell 7 on Windows and zsh on macOS, Linux and WSL: the
 | `pwsh/profile.ps1` | PowerShell: predictions, completion, fzf, zoxide, prompt. |
 | `zsh/zshrc.zsh` | zsh: history, suggestions, fzf, zoxide, prompt. Loads after oh-my-zsh. |
 | `claude/ink.claude.omp.json` | Optional: the same Ink strip as Claude Code's status line. |
+| `codex/status-line.ps1` | Optional: configure Codex's built-in status line using its native TOML editor. |
 | `terminal/schemes.json` | Ink Parchment (dark) and Ink Paper (light). The one colour source for every terminal. |
 | `terminal/make-terminal-profile.js` | Turns a scheme into a macOS Terminal profile. `install.sh` runs it. |
 | `terminal/wash.png` | The corner wash. `terminal/make-wash.ps1` repaints it. |
@@ -58,6 +59,26 @@ bash install.sh --claude      # macOS, Linux, WSL
 This sets `statusLine` in `~/.claude/settings.json` to `oh-my-posh claude --config <repo>/claude/ink.claude.omp.json`. The line shows the folder and git branch on the left, and on the right the model and effort level, 5-hour usage, and context used. The usage chip only appears on subscription plans. Both chips turn ochre at 70% and light with rose text at 90%.
 
 It replaces whatever status line was configured; the installer backs up the settings file and prints the command it replaced. It needs a recent oh-my-posh. The installer renders sample data first and changes nothing if the installed copy is too old.
+
+## Codex status line (optional, Windows)
+
+```powershell
+./install.ps1 -Codex -WhatIf  # preview
+./install.ps1 -Codex          # apply
+```
+
+Requires Codex on PATH with the `app-server` config-write API. Updates only the status-line settings in `$CODEX_HOME/config.toml`, or `~/.codex/config.toml` when `CODEX_HOME` is unset:
+
+```toml
+[tui]
+status_line = ["current-dir", "git-branch", "model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]
+status_line_use_colors = true
+status_line_provider = "default"
+```
+
+Codex uses built-in items, not Claude Code's `statusLine` command or an oh-my-posh theme. Colors come from the active Codex theme; this does not reproduce the Ink powerline strip. Context is shown as **used**; usage limits are shown as **remaining** and appear only when the provider supplies them. Selecting the default provider replaces any custom status-line provider.
+
+The installer prepares the edit in an isolated temporary Codex home, preserves unrelated TOML settings and comments, backs up the original before changing it, and does nothing on an unchanged re-run. Restart Codex to load the changes. For testing against copies, pass `-ProfilePath`, `-SkipTerminal` and `-CodexConfigPath` together.
 
 ## Keep machines in sync
 
