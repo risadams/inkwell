@@ -12,7 +12,8 @@ One shell setup for PowerShell 7 on Windows and zsh on macOS, Linux and WSL: the
 | `pwsh/profile.ps1` | PowerShell: predictions, completion, fzf, zoxide, prompt. |
 | `zsh/zshrc.zsh` | zsh: history, suggestions, fzf, zoxide, prompt. Loads after oh-my-zsh. |
 | `claude/ink.claude.omp.json` | Optional: the same Ink strip as Claude Code's status line. |
-| `codex/status-line.ps1` | Optional: configure Codex's built-in status line using its native TOML editor. |
+| `codex/ink-statusline.mjs` | Optional: the same Ink strip as Codex's status line, served to Codex over MCP. |
+| `codex/status-line.ps1` | Registers that provider in Codex's config through Codex's own TOML editor. |
 | `terminal/schemes.json` | Ink Parchment (dark) and Ink Paper (light). The one colour source for every terminal. |
 | `terminal/make-terminal-profile.js` | Turns a scheme into a macOS Terminal profile. `install.sh` runs it. |
 | `terminal/wash.png` | The corner wash. `terminal/make-wash.ps1` repaints it. |
@@ -60,25 +61,34 @@ This sets `statusLine` in `~/.claude/settings.json` to `oh-my-posh claude --conf
 
 It replaces whatever status line was configured; the installer backs up the settings file and prints the command it replaced. It needs a recent oh-my-posh. The installer renders sample data first and changes nothing if the installed copy is too old.
 
-## Codex status line (optional, Windows)
+## Codex status line (optional)
 
 ```powershell
 ./install.ps1 -Codex -WhatIf  # preview
 ./install.ps1 -Codex          # apply
 ```
 
-Requires Codex on PATH with the `app-server` config-write API. Updates only the status-line settings in `$CODEX_HOME/config.toml`, or `~/.codex/config.toml` when `CODEX_HOME` is unset:
+Codex can't run a status line command the way Claude Code does, and its built-in items only take the colours of the active Codex theme. Since 0.171 it can poll a small MCP server for a coloured layout, so `codex/ink-statusline.mjs` draws the Ink strip that way: the same chips, glyphs and palette as the Claude Code line, with folder and branch first, then model and reasoning, the shortest usage window, and context used. Branch turns ochre when it's ahead of or behind its upstream, and the usage and context chips turn ochre at 70% and paper with rose text at 90%.
+
+The installer draws the strip from sample data first, then uses Codex's own config editor to set three things in `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`), backing the file up first:
 
 ```toml
+[features]
+tui_extensions_statusline = true   # /experimental: "Custom status line"
+
+[mcp_servers.inkwell]
+command = "C:/Program Files/nodejs/node.exe"
+args = ["C:/path/to/inkwell/codex/ink-statusline.mjs"]
+
 [tui]
-status_line = ["current-dir", "git-branch", "model-with-reasoning", "context-used", "five-hour-limit", "weekly-limit"]
-status_line_use_colors = true
-status_line_provider = "default"
+status_line_provider = { server = "inkwell", tool = "statusline" }
 ```
 
-Codex uses built-in items, not Claude Code's `statusLine` command or an oh-my-posh theme. Colors come from the active Codex theme; this does not reproduce the Ink powerline strip. Context is shown as **used**; usage limits are shown as **remaining** and appear only when the provider supplies them. Selecting the default provider replaces any custom status-line provider.
+Restart Codex and start a new conversation to see it. If the footer falls back to the built-in line, press F2 in Codex to see why, then pick **Ink strip** again under `/statusline`: Codex stops polling a provider after one failed read.
 
-The installer prepares the edit in an isolated temporary Codex home, preserves unrelated TOML settings and comments, backs up the original before changing it, and does nothing on an unchanged re-run. Restart Codex to load the changes. For testing against copies, pass `-ProfilePath`, `-SkipTerminal` and `-CodexConfigPath` together.
+It needs Codex 0.171 or later and Node.js 18 or later. When `codex` isn't on PATH, the installer uses the copy bundled with the ChatGPT extension for VS Code to edit the config. On macOS, Linux or WSL, add the same three settings by hand with your own paths, or run `codex mcp add inkwell -- node /path/to/inkwell/codex/ink-statusline.mjs`, turn on **Custom status line** in `/experimental`, and choose **Ink strip** in `/statusline`. To preview the strip in any terminal, run `node codex/ink-statusline.mjs --sample`.
+
+Codex has no right-aligned footer, so the model half follows the folder half with a two-column gap, and wraps to a second line when the terminal is narrow.
 
 ## Keep machines in sync
 

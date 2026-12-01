@@ -23,9 +23,10 @@
   in ~/.claude/settings.json; the old one is kept in the backup and printed.
 
 .PARAMETER Codex
-  Also configure Codex's built-in status line in $CODEX_HOME/config.toml (or
-  ~/.codex/config.toml). Shows folder, branch, model/reasoning, context used and
-  usage limits with theme colors. Requires Codex on PATH, not oh-my-posh.
+  Also draw the Ink strip as Codex's status line. Registers codex/ink-statusline.mjs
+  as a status line provider in $CODEX_HOME/config.toml (or ~/.codex/config.toml) and
+  turns on Codex's "Custom status line" experiment. Needs Codex 0.171 or later and
+  Node.js on PATH.
 
 .PARAMETER Font
   Font face to set as the Windows Terminal default, e.g. 'JetBrainsMono Nerd Font'.
@@ -45,7 +46,7 @@
   ./install.ps1 -WhatIf      # show what would change
   ./install.ps1 -Tools       # install everything
   ./install.ps1 -ClaudeCode  # add the Claude Code status line
-  ./install.ps1 -Codex       # configure the Codex status line
+  ./install.ps1 -Codex       # add the Codex status line
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -276,28 +277,45 @@ if ($ClaudeCode) {
 if ($Codex) {
     $CodexConfigPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CodexConfigPath)
     Write-Host "Codex    $CodexConfigPath"
-    if ($PSCmdlet.ShouldProcess($CodexConfigPath, 'set the built-in status line: folder, branch, model/reasoning, context used, 5-hour and weekly limits; enable theme colors')) {
-        $command = Get-Command codex -CommandType Application -ErrorAction Ignore | Select-Object -First 1
-        if (-not $command) {
-            Write-Warning 'Codex is not on PATH; install Codex, then re-run ./install.ps1 -Codex.'
-        } else {
-            . (Join-Path $root 'codex/status-line.ps1')
-            $exists = Test-Path -LiteralPath $CodexConfigPath
-            $before = if ($exists) { [IO.File]::ReadAllText($CodexConfigPath) } else { '' }
-            $after = Get-CodexStatusLineConfig -Content $before -Executable $command.Source
-            if ($after -ceq $before) {
-                Write-Host '  ok      status line already set'
-            } else {
-                # Do not overwrite a change made while Codex was preparing the edit.
-                if ((Test-Path -LiteralPath $CodexConfigPath) -ne $exists -or
-                    ($exists -and [IO.File]::ReadAllText($CodexConfigPath) -cne $before)) {
-                    throw 'Codex config changed during installation; re-run to use the latest contents.'
-                }
-                if ($exists) { Backup-File $CodexConfigPath }
-                else { New-Item -ItemType Directory -Force (Split-Path $CodexConfigPath) | Out-Null }
-                [IO.File]::WriteAllText($CodexConfigPath, $after)
-                Write-Host '  wrote   built-in status line with theme colors'
+    $provider = (Join-Path $root 'codex/ink-statusline.mjs') -replace '\\', '/'
+    $node = Get-Command node -CommandType Application -ErrorAction Ignore | Select-Object -First 1
+    $codexExe = Get-Command codex -CommandType Application -ErrorAction Ignore | Select-Object -First 1
+    if (-not $codexExe) {
+        # The ChatGPT extension for VS Code ships its own Codex; borrow its config editor.
+        $extCodex = Get-ChildItem (Join-Path $HOME '.vscode/extensions') -Directory -Filter 'openai.chatgpt-*' -ErrorAction Ignore |
+            Sort-Object LastWriteTime -Descending |
+            ForEach-Object { Get-ChildItem (Join-Path $_.FullName 'bin') -Recurse -Filter 'codex.exe' -ErrorAction Ignore } |
+            Select-Object -First 1
+        if ($extCodex) { $codexExe = Get-Command $extCodex.FullName -CommandType Application }
+    }
+    # Draw the strip from sample data first, so a broken provider never reaches Codex.
+    $sample = if ($node) { (& $node.Source $provider --sample 2>$null) -join '' }
+    if (-not $node) {
+        Write-Warning 'Node.js is not on PATH; the Codex status line runs on it. Install Node, then re-run ./install.ps1 -Codex.'
+    } elseif ($LASTEXITCODE -ne 0 -or $sample -notmatch 'gpt') {
+        Write-Warning "The provider failed to draw sample data with $($node.Source) ($(& $node.Source --version)). Node 18 or later is needed."
+    } elseif (-not $codexExe) {
+        Write-Warning 'Codex is not on PATH; install Codex 0.171 or later, then re-run ./install.ps1 -Codex.'
+    } else {
+        Write-Host "  sample  $sample"
+        # Codex starts MCP servers with a trimmed environment, so name node outright.
+        $nodePath = $node.Source -replace '\\', '/'
+        . (Join-Path $root 'codex/status-line.ps1')
+        $exists = Test-Path -LiteralPath $CodexConfigPath
+        $before = if ($exists) { [IO.File]::ReadAllText($CodexConfigPath) } else { '' }
+        $after = Get-CodexStatusLineConfig -Content $before -Executable $codexExe.Source -Node $nodePath -Provider $provider
+        if ($after -ceq $before) {
+            Write-Host '  ok      status line already set'
+        } elseif ($PSCmdlet.ShouldProcess($CodexConfigPath, "register the Ink strip provider ($nodePath $provider) and turn on the Custom status line experiment")) {
+            # Do not overwrite a change made while Codex was preparing the edit.
+            if ((Test-Path -LiteralPath $CodexConfigPath) -ne $exists -or
+                ($exists -and [IO.File]::ReadAllText($CodexConfigPath) -cne $before)) {
+                throw 'Codex config changed during installation; re-run to use the latest contents.'
             }
+            if ($exists) { Backup-File $CodexConfigPath }
+            else { New-Item -ItemType Directory -Force (Split-Path $CodexConfigPath) | Out-Null }
+            [IO.File]::WriteAllText($CodexConfigPath, $after)
+            Write-Host '  wrote   Ink strip provider; restart Codex and start a new conversation to see it'
         }
     }
 }

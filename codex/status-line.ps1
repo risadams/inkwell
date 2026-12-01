@@ -1,15 +1,27 @@
+# Registers codex/ink-statusline.mjs as Codex's status line provider. Codex 0.171 added
+# custom status lines behind the "Custom status line" experiment: a stdio MCP server that
+# returns a coloured UI tree, which is the only way to draw the Ink strip in Codex.
+#
+# Returns $Content with three settings changed:
+#   [features] tui_extensions_statusline = true
+#   [mcp_servers.inkwell] command = <node>, args = [<provider>]
+#   [tui] status_line_provider = { server = "inkwell", tool = "statusline" }
+#
 # Use Codex's TOML editor rather than rewriting user settings with regular expressions.
 function Get-CodexStatusLineConfig {
     param(
         [AllowEmptyString()][string]$Content,
-        [Parameter(Mandatory)][string]$Executable
+        [Parameter(Mandatory)][string]$Executable,
+        [Parameter(Mandatory)][string]$Node,
+        [Parameter(Mandatory)][string]$Provider
     )
 
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
     $scratch = Join-Path $tempRoot "inkwell-codex-$([guid]::NewGuid())"
     $process = $null
     try {
-        New-Item -ItemType Directory -Path $scratch | Out-Null
+        # Scratch work happens even under -WhatIf; only the caller's write is guarded.
+        New-Item -ItemType Directory -Path $scratch -WhatIf:$false | Out-Null
         $start = [Diagnostics.ProcessStartInfo]::new()
         if ([IO.Path]::GetExtension($Executable) -in '.cmd', '.bat') {
             $start.FileName = $env:ComSpec
@@ -53,11 +65,10 @@ function Get-CodexStatusLineConfig {
         # are not loaded. Only give the TOML editor the original contents after startup.
         $path = Join-Path $scratch 'config.toml'
         [IO.File]::WriteAllText($path, $Content)
-        $items = @('current-dir', 'git-branch', 'model-with-reasoning', 'context-used', 'five-hour-limit', 'weekly-limit')
         $edits = @(
-            @{ keyPath = 'tui.status_line'; value = $items; mergeStrategy = 'replace' }
-            @{ keyPath = 'tui.status_line_use_colors'; value = $true; mergeStrategy = 'replace' }
-            @{ keyPath = 'tui.status_line_provider'; value = 'default'; mergeStrategy = 'replace' }
+            @{ keyPath = 'features.tui_extensions_statusline'; value = $true; mergeStrategy = 'replace' }
+            @{ keyPath = 'mcp_servers.inkwell'; value = [ordered]@{ command = $Node; args = @($Provider) }; mergeStrategy = 'replace' }
+            @{ keyPath = 'tui.status_line_provider'; value = [ordered]@{ server = 'inkwell'; tool = 'statusline' }; mergeStrategy = 'replace' }
         )
         $null = Invoke-ConfigRequest 2 'config/batchWrite' @{ edits = $edits }
         return [IO.File]::ReadAllText($path)
@@ -70,7 +81,7 @@ function Get-CodexStatusLineConfig {
         $resolved = [IO.Path]::GetFullPath($scratch)
         if ((Split-Path $resolved) -eq $tempRoot.TrimEnd('\', '/') -and
             (Split-Path $resolved -Leaf) -like 'inkwell-codex-*' -and (Test-Path -LiteralPath $resolved)) {
-            Remove-Item -LiteralPath $resolved -Recurse -Force
+            Remove-Item -LiteralPath $resolved -Recurse -Force -WhatIf:$false
         }
     }
 }
